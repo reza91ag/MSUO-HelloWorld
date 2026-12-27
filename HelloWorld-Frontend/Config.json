@@ -1,0 +1,26 @@
+{
+  "App": {
+    "Name": "HelloWorld",
+    "Package": "",
+    "Version": "1.0.0",
+    "LicenseKey": "",
+    "Network-to-Edge": {
+      "Provider": {
+        "Cloudflare": {
+          "Token": ""
+        }
+      },
+      "Enabled": false
+    }
+  },
+  "MSUO-Client": {
+    "Port": 5002,
+    "Endpoint": "http://127.0.0.1:5001/Ingress"
+  },
+  "LegacyValueFields": {
+    "SignUp": [
+      "E-Mail",
+      "Password"
+    ]
+  }
+}

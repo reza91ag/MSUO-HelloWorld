@@ -1,0 +1,17 @@
+HelloWorld — Flutter C ABI v1.6 verification, 2026-12-27
+
+PASS: actual rebuilt Linux native C ABI, including structured-value and
+all native regression tests (see native/TEST-RESULTS.txt).
+PASS: Dart FFI native_config_smoke.dart — original schema and metadata,
+native config, actual HTTP request, custom response, auth save/get/clear.
+PASS: Dart FFI structured_values_smoke.dart — object-valued MSUOTable row,
+array values, native CRUD and deep equality, row and table observers,
+ordinary HTTP response patch with native observer bridge across the worker
+isolate, UI dispatcher restoration and unsubscribe.
+Both Dart smoke tests use isolated loopback fixtures, no external accounts.
+The backend files, original GlobalSchema.json, Metadata.json, Config.json,
+and signup presentation (main.dart) are byte-identical to v1.5.
+NOT VERIFIED: graphical Flutter build/widget test, Windows native DLL or
+Windows kernel runtime. Direct Dart SDK and available cached ffi package
+were used for the smoke tests. Native Linux x64 .so is provided; build the
+Windows DLL via the existing PowerShell scripts.

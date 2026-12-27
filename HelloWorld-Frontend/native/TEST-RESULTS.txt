@@ -1,0 +1,38 @@
+MSUO C ABI v1.6 — native build verification, 2026-12-27
+Build: Linux x64, .NET SDK 9.0.321 / NativeAOT; native ELF .so compiled.
+ABI version 1 retained; verified the exact same 33 msuo_* exported symbols
+as v1.5. No signature, configuration, authentication or transport change.
+
+PASS — structured_values_test.py (actual native library):
+  Object-valued MSUOTable rows, nested arrays/objects/null/numbers, inline
+  and file load, resolve/get/set/add/remove/modify; property ordering and
+  numerically equivalent nested values are no-ops; exact large-number
+  difference, array ordering, row/ancestor notifications, unsubscribe,
+  malformed JSON/children rejection without modifying state.
+  Canonical Egress and legacy leaf projection preserve structured values.
+  Regular known-component ingress patches structured rows and fires native
+  observers; repeated equivalent responses cause no notification.
+PASS — ManagedValues.csproj: JsonObject and JsonElement inputs, safe
+  snapshots, source document disposal, deep equality and notifications.
+PASS — abi_test.c + loopback_fixture.py: lifecycle, CRUD, subscriptions,
+  reload, custom response case-insensitivity, per-call forced routing,
+  auth handling, strict malformed-children rejection.
+PASS — load_sources_test.py: both JSON and file paths.
+PASS — client_config_test.py: config-first initialization, endpoint/port,
+  native HTTP, auth, projection, validation and dynamic port deferral.
+PASS — legacy_egress_test.py (local synthetic fixture, no --live).
+PASS — network_to_edge_test.py: unchanged token exclusivity, disabled
+  config, process/service tests and one launch among concurrent callers.
+
+PASS — both updated HelloWorld template bindings, real Linux native library:
+  TypeScript compile and signup/signout tests plus table CRUD, object/array
+  values and observations; Dart native config/signup smoke plus table CRUD,
+  normal HTTP response patch and observer callbacks across the send isolate.
+  Iterative deep comparison avoids JsonElement.DeepEquals runtime stack
+  checks that failed on a shallow structured value through Node FFI.
+
+No external account or service contacted. Tunnel tests used a harmless
+stand-in executable with synthetic tokens. No actual Cloudflare startup.
+Windows DLL not built: Windows NativeAOT requires Windows tooling. The
+included original PowerShell prerequisite/build scripts build it on Windows.
+No graphical Flutter or VS Code host test was run in this Linux environment.

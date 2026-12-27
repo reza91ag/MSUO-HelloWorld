@@ -1,0 +1,17 @@
+{
+  "folders": [
+    {
+      "name": "HelloWorld Project",
+      "path": "."
+    },
+    {
+      "name": "HelloWorld Backend",
+      "path": "HelloWorld-MSUOBackend"
+    },
+    {
+      "name": "HelloWorld Frontend",
+      "path": "HelloWorld-Frontend"
+    }
+  ],
+  "settings": {}
+}

@@ -1,0 +1,58 @@
+{
+  "id": "HelloWorld",
+  "type": "App",
+  "value": null,
+  "children": [
+    {
+      "id": "Authenticate",
+      "type": "Page",
+      "value": null,
+      "children": [
+        {
+          "id": "SignUp",
+          "type": "RegistrationForm",
+          "value": null,
+          "children": [
+            {
+              "id": "E-Mail",
+              "type": "string",
+              "value": "hello@world",
+              "children": []
+            },
+            {
+              "id": "Password",
+              "type": "string",
+              "value": "HelloWorld!",
+              "children": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Welcome",
+      "type": "Page",
+      "value": null,
+      "children": [
+        {
+          "id": "UserEmail",
+          "type": "string",
+          "value": "",
+          "children": []
+        },
+        {
+          "id": "WelcomeMessage",
+          "type": "string",
+          "value": "Hello, World!",
+          "children": []
+        },
+        {
+          "id": "SignOut",
+          "type": "Button",
+          "value": "Sign out",
+          "children": []
+        }
+      ]
+    }
+  ]
+}

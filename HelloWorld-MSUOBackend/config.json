@@ -1,0 +1,68 @@
+{
+  "Kernel": {
+    "Name": "MSUO",
+    "Package": "Developer-Preview",
+    "Version": "1.0.0",
+    "LicenseKey": "",
+    "Port": 5001,
+    "Publish": {
+      "Standalone": {
+        "Path": ""
+      },
+      "Modular": {
+        "Path": ""
+      }
+    },
+    "InstallerEndpoint": {
+      "Enabled": false,
+      "Route": "",
+      "PasswordHash": "",
+      "Comment": "ASP.NET Core Identity PasswordHasher format (PBKDF2-HMAC-SHA512)"
+    },
+    "DeploymentEndpoint": {
+      "Enabled": false,
+      "Route": "",
+      "PasswordHash": "",
+      "Comment": "ASP.NET Core Identity PasswordHasher format (PBKDF2-HMAC-SHA512)"
+    },
+    "Diagnostics": {
+      "Enabled": false,
+      "Path": "Logs"
+    },
+    "Network-to-Edge": {
+      "Provider": {
+        "Cloudflare": {
+          "Token": ""
+        },
+        "Enabled": false
+      }
+    },
+    "Repository": {
+      "Git": {
+        "Path": "",
+        "Enabled": false
+      }
+    },
+    "Database": {
+      "Vendor": {
+        "Firestore": {
+          "Credentials": {
+            "Path": ""
+          },
+          "EmulatorHost": "localhost:8080",
+          "DBSyncExePath": "MSUOFirebaseDBSync/MSUOFirebaseDBSync.exe",
+          "EmulatorPath": "firebase-data"
+        }
+      }
+    }
+  },
+  "App": {
+    "Name": "HelloWorld",
+    "Version": "1.0.0",
+    "Package": "",
+    "Author": "",
+    "PublicKey": "",
+    "LicenseKey": "",
+    "Path": "App/HelloWorld.dll"
+  }
+}

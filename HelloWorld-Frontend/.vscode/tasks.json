@@ -1,0 +1,52 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "MSUO: Frontend TypeScript build",
+      "type": "shell",
+      "command": "npm.cmd",
+      "args": ["run", "compile"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": "$tsc"
+    },
+    {
+      "label": "MSUO: Install Frontend Prerequisites",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        "$scriptPath = (Resolve-Path -LiteralPath '.\\native\\install-prerequisites.ps1' -ErrorAction Stop).Path; $arguments = '-NoProfile -NoExit -ExecutionPolicy Bypass -File ' + [char]34 + $scriptPath + [char]34; $p = Start-Process powershell.exe -Verb RunAs -ArgumentList $arguments -Wait -PassThru; exit $p.ExitCode"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "MSUO: Build Native C ABI",
+      "type": "process",
+      "command": "dotnet",
+      "args": [
+        "publish",
+        "./native/src/MSUOClient.Native.csproj",
+        "-c",
+        "Release",
+        "-r",
+        "win-x64",
+        "-o",
+        "./native/bin/win-x64",
+        "-p:EnableProjectDataOnBuild=false"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": "$msCompile"
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "SignUp": {
+    "id": "SignUp",
+    "actions": ["SignUp"]
+  }
+}
