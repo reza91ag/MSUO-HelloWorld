@@ -54,15 +54,27 @@ int32_t MSUO_CALL msuo_get_legacy_value_fields(msuo_client_handle client, const 
 int32_t MSUO_CALL msuo_load(msuo_client_handle client, const char *global_schema_json_or_path);
 int32_t MSUO_CALL msuo_modify(msuo_client_handle client, const char *id, const char *dup_patch_json);
 int32_t MSUO_CALL msuo_resolve(msuo_client_handle client, const char *id, char **out_json);
-int32_t MSUO_CALL msuo_add(msuo_client_handle client, const char *parent_id, const char *new_dup_json);
+/* Insert a plain DUP or a complete local component:
+   {"dup":{"id":"Open","type":"Button","value":"Open","children":[]},
+    "metadata":{"README.md":["OpenFile"]}}
+   The metadata is the sender entry (not the whole dictionary). The DUP is
+   inserted and its metadata registered before observer notification. Only
+   the raw DUP is stored in LiveJSON; send keeps the existing wire format.
+   Removing a bundled component also removes its owned binding. */
+int32_t MSUO_CALL msuo_add(msuo_client_handle client, const char *parent_id, const char *component_or_dup_json);
 int32_t MSUO_CALL msuo_remove(msuo_client_handle client, const char *id);
 /* Values are complete JSON tokens (null, scalar, object or array).
    Structured values are opaque data; child DUPs remain separately indexed. */
 int32_t MSUO_CALL msuo_get_value(msuo_client_handle client, const char *id, char **out_value_json);
 int32_t MSUO_CALL msuo_set_value(msuo_client_handle client, const char *id, const char *value_json);
 
-/* Metadata is separate from the schema. Send resolves the identified DUP and
-   its metadata, performs egress/ingress and notifies all affected observers.
+/* Metadata is separate from the schema. Send resolves the sender's binding.
+   Legacy: {"Open":{"id":"Open","actions":["OpenFile"]}}
+   Declarative: {"Open":{"row-1":["OpenFile"]}} (one target, action string
+   or ordered string array). The target DUP and its normal id/actions metadata
+   go on the wire, and its App/Page ancestry determines the headers.
+   SetMetadata can change the target at runtime; send still takes one sender ID.
+   Egress/ingress and observer behavior are unchanged.
    This call blocks (HTTP timeout 30 sec); run off a UI thread if necessary.
    Calls against a single handle are serialized. */
 int32_t MSUO_CALL msuo_set_metadata_dictionary(msuo_client_handle client, const char *dictionary_json);

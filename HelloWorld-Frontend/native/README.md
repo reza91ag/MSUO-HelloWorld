@@ -1,9 +1,26 @@
-# MSUOClient C ABI v1.6
+# MSUOClient C ABI v1.9
 
 A native C ABI over the standalone C# MSUOClient previously agreed upon.
 The README includes tested Dart FFI and Node FFI binding examples and integration guidance for Flutter, React desktop and other native frontend languages. No separate frontend application, RAG, Studio backend or frontend generator is included.
 
 ## Deliverables
+
+**v1.9:** add a complete component (DUP + Metadata) in a single native
+operation. The same `msuo_add` accepts a plain DUP or a component envelope.
+The component ID is taken from its DUP and used to register that sender's
+metadata. `msuo_send(client, component_id)` resolves the current bound DUP
+and actions as before. No new export, ABI version or wire format.
+
+**v1.8:** declarative sender → target DUP → action list binding.
+The existing C ABI version 1 and all 33 exported signatures are retained.
+The native client resolves the current target and action list from Metadata;
+the frontend still calls `msuo_send(client, sender_id)`.
+Legacy Metadata and both existing wire envelopes remain supported.
+
+**v1.7:** automatic `App` HTTP header based on the nearest typed application
+ancestor of the resolved sending component. `Page`, token handling, request
+body, configuration, exports, ABI version 1 and response routing are unchanged.
+The Linux x64 NativeAOT library is rebuilt.
 
 **v1.6:** full JSON values in LiveJSON (scalar, null, object, array).
 Compact table rows can store column data directly in their value. All 33
@@ -22,6 +39,7 @@ included, but no Windows DLL is claimed.
 - **src/**: C# source and NativeAOT project.
 - **install-prerequisites.ps1**: one-time installer for the required SDK and C++ build tools.
 - **build-windows.ps1**: one-command Windows x64 native publish script.
+- **build-linux.sh**: one-command Linux x64 native publish script.
 - **tests/**: native ABI contract test and strictly local synthetic HTTP fixture.
 
 ## Runtime contract
@@ -34,7 +52,7 @@ for the action IDs, and save the token if required. The same client owns LiveJSO
 | Load JSON content or JSON file path (rebuild indexes internally) | msuo_load |
 | Patch a DUP by ID | msuo_modify |
 | Retrieve serialized DUP by ID | msuo_resolve |
-| Add explicitly under parent ID | msuo_add |
+| Add a complete component or plain DUP under parent ID | msuo_add |
 | Remove subtree by ID | msuo_remove |
 | Read/write complete JSON value by ID | msuo_get_value, msuo_set_value |
 | Register standard observer bridge once | msuo_set_observer_dispatcher |
@@ -84,6 +102,133 @@ non-destructive subtree patch; omitted children survive. Patches can merge new d
 (as in the original Dart client). `add` explicitly inserts a new subtree under an existing
 parent and rejects collisions. Remove deletes descendants and notifies removed IDs and ancestors.
 Root cannot be removed. Registering a subscription on an absent ID is supported.
+
+## Component insertion (v1.9)
+
+Conceptually:
+
+```text
+this.add(component<DUP, Metadata>);
+this.send(component.ID);
+```
+
+The native C interface uses the same three arguments as before. Given
+an existing `Page` parent and a target row `README.md`:
+
+```c
+const char *component =
+    "{\"dup\":{\"id\":\"Open\",\"type\":\"Button\","
+    "\"value\":\"Open\",\"children\":[]},"
+    "\"metadata\":{\"README.md\":[\"OpenFile\"]}}";
+
+msuo_add(client, "Page", component);
+msuo_send(client, "Open");
+```
+
+The local component JSON is:
+
+```json
+{
+  "dup": {
+    "id": "Open",
+    "type": "Button",
+    "value": "Open",
+    "children": []
+  },
+  "metadata": {
+    "README.md": ["OpenFile"]
+  }
+}
+```
+
+The metadata object is the **entry for this component**, not the entire
+Metadata.json dictionary. Its key is the DUP to transmit, not necessarily
+the sender. For self-sends use the component's own ID as the target, or the
+legacy `{"id":"Open","actions":["OpenFile"]}` form. An empty action array
+is accepted. A target may be inserted later; send resolves it at dispatch.
+
+For managed callers:
+
+```csharp
+var component = new Component(
+    new Data("Open", "Button", "Open"),
+    """{"README.md":["OpenFile"]}""");
+client.AddComponent("Page", component);
+await client.SendAsync(component.Id);
+```
+
+The client inserts the ordinary DUP into LiveJSON and registers its metadata
+before publishing observer notifications. A malformed binding, missing parent,
+or colliding ID rejects the entire insertion. No wrapper enters GlobalSchema,
+LiveJSON, or the wire payload. The earlier plain-DUP form of `msuo_add` and
+the separately managed metadata exports remain available.
+
+Removing a component (or a subtree containing one) removes bindings introduced
+by bundled additions. Reloading a schema also drops those bindings if their
+sender IDs disappear; bindings for surviving IDs are retained. Separately
+registered legacy metadata is not pruned simply because its DUP disappears.
+Existing setters can rebind an added component at runtime.
+
+## Declarative DUP resolution (v1.8)
+
+Existing Metadata can bind a component to its own data:
+
+```json
+{"OpenFileButton":{"id":"OpenFileButton","actions":["OpenFile"]}}
+```
+
+The new nested form binds a trigger to the DUP it should send and the action or ordered action list:
+
+```json
+{
+  "OpenFileButton": {"README.md": ["OpenFile"]},
+  "DeleteFileButton": {"README.md": ["DeleteFile", "Audit"]}
+}
+```
+
+A single action can also be expressed as a string, e.g.
+`{"OpenFileButton":{"README.md":"OpenFile"}}`.
+
+The trigger and target must both exist in LiveJSON. The target needs no separate metadata entry. The renderer only sends the trigger ID:
+
+```c
+msuo_set_metadata_dictionary(client, metadata_json);
+msuo_send(client, "OpenFileButton");
+```
+
+The native resolver looks up the sender's entry, resolves the target's current live DUP,
+and emits the existing wire representation, with the target DUP ID as `metadata.id`
+and the specified list as `metadata.actions`. The trigger is a local lookup key.
+`App` and `Page` are derived from the transmitted DUP's ancestry. Legacy entries
+continue to send themselves and retain their original metadata fields. No new export,
+function parameter, wire envelope, or backend action dispatch convention is introduced.
+
+To change the currently selected file at runtime, update the binding instead of
+rewriting the renderer's send call:
+
+```c
+msuo_set_metadata(client, "OpenFileButton",
+                  "{\"src\":[\"OpenDirectory\"]}");
+msuo_send(client, "OpenFileButton");
+```
+
+Existing `msuo_set_metadata_dictionary` supports both JSON objects and serialized
+JSON object strings as entries. It can contain a mix of old and new bindings.
+Each sender has exactly one target per send and can have multiple actions in its
+ordered list. Multiple targets, invalid action types, and unknown or removed DUPs
+fail before transmitting. This preserves the single-component, single-request
+contract; it does not implicitly fan out to multiple ingress calls.
+The existing client and ABI synchronization behavior protects the dispatch snapshot.
+Normal, forced-custom, and legacy-projection sends all use the same resolver.
+For legacy sends, projected field IDs are direct leaves of the resolved target,
+not necessarily of the sender. Legacy configuration field lookups stay keyed by
+the sender ID. Response routing and subscriptions continue to use actual response IDs,
+so updates to the target row reach that row's existing observers.
+
+The new Metadata syntax is supported by this C ABI build; Studio's binding editor
+also needs the corresponding schema and UI update before it can author it natively.
+No anonymous templates, custom executable LiveJSON, or implicit selected-row aliases
+are introduced in this release.
 
 ## Structured values and compact table rows (v1.6)
 
@@ -416,11 +561,33 @@ for forced custom routing. Ingress and its raw custom callback semantics are
 unchanged from v1.1. No endpoint, application, or form-specific IDs are hardcoded
 inside the native library.
 
+## Automatic application and page headers (v1.7)
+
+All native send variants (`msuo_send`, `msuo_send_custom`, and
+`msuo_send_legacy`) resolve the outgoing component by ID, then traverse
+its live schema ancestors. The nearest node of type `App` supplies its
+ID for the `App` HTTP header; the nearest node of type `Page` supplies
+its ID for the `Page` header. Both type comparisons are case-insensitive.
+For example, sending SignUp in HelloWorld > Authenticate > SignUp:
+
+```http
+App: HelloWorld
+Page: Authenticate
+```
+
+The client does not take the application ID from Config.json or the metadata
+dictionary, nor does the frontend have to pass it separately. The headers are
+resolved afresh on every send, including after a schema reload. For backwards
+compatibility, if a valid page-only schema has no App ancestor, the App header
+is omitted; the existing Page ancestor requirement is unchanged. The native
+client's globally unique DUP IDs requirement also remains unchanged. This
+header alone does not implement backend multi-app routing or authorization.
+
 ## Response routing
 
-The unchanged normal MSUO wire contract uses lowercase `data` / `metadata`,
-array-based DUP children, full JSON DUP values, and the original `auth-token`
-and `page` headers. The response dispatcher inspects the raw JSON before DUP
+The normal MSUO wire body uses lowercase `data` / `metadata`,
+array-based DUP children, and full JSON DUP values. Headers include the original
+`auth-token` and `Page`, and an `App` header when an App ancestor is present. The response dispatcher inspects the raw JSON before DUP
 deserialization. It unwraps the canonical lowercase `data` envelope if present;
 otherwise it uses the bare response. Then:
 

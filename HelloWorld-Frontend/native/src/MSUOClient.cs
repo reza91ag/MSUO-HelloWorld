@@ -430,6 +430,25 @@ public sealed class LiveJSON
         throw new InvalidOperationException($"No page ancestor for DUP: {id}");
     }
 
+    // Resolve the nearest application ancestor from the live schema.
+    // Page-only schemas remain supported; they have no App header.
+    public string? ResolveApp(string id)
+    {
+        Resolve(id);
+
+        string? parentId = _parents.GetValueOrDefault(id);
+        while (parentId != null)
+        {
+            Data parent = Resolve(parentId);
+            if (parent.Type.Equals("app", StringComparison.OrdinalIgnoreCase))
+                return parent.Id;
+
+            parentId = _parents.GetValueOrDefault(parentId);
+        }
+
+        return null;
+    }
+
     public Data? Find(string id) => _nodes.GetValueOrDefault(id);
     public object? GetValue(string id) => Resolve(id).Value;
     public void SetValue(string id, object? value) => Resolve(id).Value = value;
@@ -530,7 +549,9 @@ public sealed class LiveJSON
     // Compatibility entry point: updates are non-destructive.
     public void ReplaceSubtree(Data incoming) => PatchSubtree(incoming);
 
-    public void RemoveSchema(string id)
+    public void RemoveSchema(string id) => RemoveSchema(id, null);
+
+    internal void RemoveSchema(string id, Action? afterDetach)
     {
         Data target = Resolve(id);
         string parentId = _parents.GetValueOrDefault(id)
@@ -543,6 +564,7 @@ public sealed class LiveJSON
         {
             parent.MutableChildren.Remove(target);
             Detach(target);
+            afterDetach?.Invoke();
             Changed(parentId);
         }
         finally
@@ -556,7 +578,11 @@ public sealed class LiveJSON
     public void AddSchema(string parentId, string json) =>
         AddSchema(parentId, Data.FromJson(json));
 
-    public void AddSchema(string parentId, Data incoming)
+    public void AddSchema(string parentId, Data incoming) => AddSchema(parentId, incoming, null);
+
+    // All insertion validation runs before the component binding is committed.
+    // The callback executes while notifications are batched.
+    internal void AddSchema(string parentId, Data incoming, Action? afterAttach)
     {
         Data parent = Resolve(parentId);
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -570,6 +596,7 @@ public sealed class LiveJSON
         {
             parent.MutableChildren.Add(incoming);
             Attach(incoming, parent.Id);
+            afterAttach?.Invoke();
             CollectIds(incoming);
             Changed(parent.Id);
         }
@@ -594,7 +621,9 @@ public sealed class LiveJSON
     public void ModifySchema(JsonElement json) => PatchSubtree(Data.FromJson(json));
 
     // Preserve the LiveJSON instance and ID-based subscriptions.
-    public void SetGlobalSchema(string schemaOrPath)
+    public void SetGlobalSchema(string schemaOrPath) => SetGlobalSchema(schemaOrPath, null);
+
+    internal void SetGlobalSchema(string schemaOrPath, Action? afterReplace)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(schemaOrPath);
         var probe = schemaOrPath.AsSpan().TrimStart();
@@ -610,11 +639,13 @@ public sealed class LiveJSON
             : File.ReadAllText(schemaOrPath, new UTF8Encoding(false, true));
 
         // Both sources use the same validated, subscription-preserving load.
-        SetGlobalSchema(Data.FromJson(json));
+        SetGlobalSchema(Data.FromJson(json), afterReplace);
     }
-    public void SetGlobalSchema(JsonElement json) => SetGlobalSchema(Data.FromJson(json));
+    public void SetGlobalSchema(JsonElement json) => SetGlobalSchema(Data.FromJson(json), null);
+    internal void SetGlobalSchema(JsonElement json, Action? afterReplace) =>
+        SetGlobalSchema(Data.FromJson(json), afterReplace);
 
-    private void SetGlobalSchema(Data incoming)
+    private void SetGlobalSchema(Data incoming, Action? afterReplace)
     {
         ValidateTree(incoming, new HashSet<string>(StringComparer.Ordinal));
 
@@ -624,6 +655,7 @@ public sealed class LiveJSON
             Detach(_root);
             _root = incoming;
             Attach(incoming, null);
+            afterReplace?.Invoke();
             CollectIds(incoming);
         }
         finally
@@ -672,6 +704,68 @@ public sealed class MetadataPool
     {
         return _entries.GetValueOrDefault(id)
             ?? throw new InvalidOperationException($"Missing metadata: {id}");
+    }
+
+    // Resolve the sender's declarative data/action binding into the existing
+    // wire contract. The original metadata dictionary remains supported:
+    // sender -> {id, actions, ...}. The new form is sender -> {DUP_ID: actions}.
+    // No new wire format, callback, or C ABI argument is necessary.
+    public (string DupId, string WireMetadata) ResolveBinding(string senderId) =>
+        ResolveBinding(senderId, Resolve(senderId));
+
+    internal static (string DupId, string WireMetadata) ResolveBinding(string senderId, string raw)
+    {
+        using var document = JsonDocument.Parse(raw);
+        JsonElement entry = document.RootElement;
+        if (entry.ValueKind != JsonValueKind.Object)
+            throw new InvalidOperationException($"Metadata for sender {senderId} must be a JSON object.");
+
+        // Preserve the established id/actions metadata verbatim, including
+        // additional application-specific metadata fields.
+        if (entry.TryGetProperty("id", out var legacyId) &&
+            legacyId.ValueKind == JsonValueKind.String &&
+            entry.TryGetProperty("actions", out _))
+            return (senderId, raw);
+
+        // A send identifies one component, not a fan-out of requests.
+        // Multiple actions for that component remain an ordered list.
+        var targets = entry.EnumerateObject();
+        if (!targets.MoveNext())
+            throw new InvalidOperationException($"No target DUP binding for sender: {senderId}");
+        JsonProperty target = targets.Current;
+        if (targets.MoveNext())
+            throw new InvalidOperationException($"Sender {senderId} must identify exactly one target DUP per send.");
+        if (string.IsNullOrWhiteSpace(target.Name))
+            throw new InvalidOperationException($"Missing target DUP ID for sender: {senderId}");
+
+        var actions = new List<string>();
+        void AddAction(JsonElement action)
+        {
+            if (action.ValueKind != JsonValueKind.String ||
+                string.IsNullOrWhiteSpace(action.GetString()))
+                throw new InvalidOperationException($"Invalid action in binding for sender: {senderId}");
+            actions.Add(action.GetString()!);
+        }
+        if (target.Value.ValueKind == JsonValueKind.String)
+            AddAction(target.Value);
+        else if (target.Value.ValueKind == JsonValueKind.Array)
+            foreach (JsonElement action in target.Value.EnumerateArray()) AddAction(action);
+        else
+            throw new InvalidOperationException($"Action binding for sender {senderId} must be a string or a string array.");
+
+        // Maintain the existing invariant that metadata.id denotes the DUP
+        // that is being transmitted. The trigger is a local lookup key.
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("id", target.Name);
+            writer.WriteStartArray("actions");
+            foreach (string action in actions) writer.WriteStringValue(action);
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+        return (target.Name, Encoding.UTF8.GetString(stream.ToArray()));
     }
 
     public void Remove(string id) => _entries.Remove(id);
@@ -763,10 +857,15 @@ public sealed class Egress
     // format for this send. It never mutates the canonical LiveJSON DUP.
     internal async Task<JsonElement> SendAsync(string id, IReadOnlySet<string>? legacyValueFields)
     {
-        Data data = _liveJSON.Resolve(id);
-        string metadata = _metadataPool.Resolve(id);
+        // The sender must still exist in LiveJSON. Resolve the actual target
+        // at dispatch time, so updated bindings, rows and values are used.
+        _liveJSON.Resolve(id);
+        var binding = _metadataPool.ResolveBinding(id);
+        Data data = _liveJSON.Resolve(binding.DupId);
+        string metadata = binding.WireMetadata;
         string token = _storage.GetToken();
-        string pageId = _liveJSON.ResolvePage(id);
+        string pageId = _liveJSON.ResolvePage(binding.DupId);
+        string? appId = _liveJSON.ResolveApp(binding.DupId);
 
         bool legacy = legacyValueFields != null;
         string payload = legacy
@@ -780,6 +879,8 @@ public sealed class Egress
 
         if (!request.Headers.TryAddWithoutValidation("Page", pageId))
             throw new InvalidOperationException("Unable to set MSUO page header.");
+        if (appId != null && !request.Headers.TryAddWithoutValidation("App", appId))
+            throw new InvalidOperationException("Unable to set MSUO app header.");
         if (legacy)
         {
             if (token.Length != 0 && !request.Headers.TryAddWithoutValidation("Authorization", token))
@@ -863,10 +964,57 @@ public sealed class Egress
 
 }
 
+/// <summary>A declarative local component: one identified DUP and its sender metadata.
+/// This wrapper is never serialized into LiveJSON or sent to the Kernel.</summary>
+public sealed class Component
+{
+    public Data Dup { get; }
+    public string Id => Dup.Id;
+    public string MetadataJson { get; }
+
+    public Component(Data dup, string metadataJson)
+    {
+        Dup = dup ?? throw new ArgumentNullException(nameof(dup));
+        ArgumentNullException.ThrowIfNull(metadataJson);
+        using var document = JsonDocument.Parse(metadataJson);
+        JsonElement entry = document.RootElement;
+        // Parse and validate the sender -> target -> actions declaration before
+        // insertion. A target may be added later; send resolves it at dispatch.
+        _ = MetadataPool.ResolveBinding(Dup.Id, metadataJson);
+        // Bundled legacy metadata must describe its own component, and the
+        // actions must be real strings. Standalone legacy metadata is unchanged.
+        if (entry.TryGetProperty("id", out var legacyId) &&
+            legacyId.ValueKind == JsonValueKind.String &&
+            entry.TryGetProperty("actions", out var legacyActions))
+        {
+            if (legacyId.GetString() != Dup.Id ||
+                legacyActions.ValueKind != JsonValueKind.Array ||
+                legacyActions.EnumerateArray().Any(a => a.ValueKind != JsonValueKind.String ||
+                    string.IsNullOrWhiteSpace(a.GetString())))
+                throw new ArgumentException("Component legacy metadata must identify its DUP and contain an action string array.");
+        }
+        MetadataJson = metadataJson;
+    }
+
+    public static Component FromJson(JsonElement json)
+    {
+        if (json.ValueKind != JsonValueKind.Object ||
+            json.EnumerateObject().Count() != 2 ||
+            !json.TryGetProperty("dup", out var dup) ||
+            !json.TryGetProperty("metadata", out var metadata))
+            throw new ArgumentException("Expected a component object containing exactly dup and metadata.");
+        return new Component(Data.FromJson(dup), metadata.ValueKind == JsonValueKind.String
+            ? metadata.GetString()! : metadata.GetRawText());
+    }
+}
+
 public class MSUOClient : IDisposable
 {
     public LiveJSON LiveJSON { get; }
     public MetadataPool MetadataPool { get; } = new();
+    // Only bindings introduced by bundled Component additions are owned by
+    // the component lifetime. Legacy separately managed metadata is untouched.
+    private readonly HashSet<string> _componentBindings = new(StringComparer.Ordinal);
     public Storage Storage { get; } = new();
     public Ingress Ingress { get; }
     public Egress Egress { get; }
@@ -1007,10 +1155,10 @@ public class MSUOClient : IDisposable
     }
 
     public void SetGlobalSchema(string schemaOrPath) =>
-        ChangeSchema(() => LiveJSON.SetGlobalSchema(schemaOrPath));
+        ChangeSchema(() => LiveJSON.SetGlobalSchema(schemaOrPath, PruneComponentBindings));
 
     public void SetGlobalSchema(JsonElement json) =>
-        ChangeSchema(() => LiveJSON.SetGlobalSchema(json));
+        ChangeSchema(() => LiveJSON.SetGlobalSchema(json, PruneComponentBindings));
 
     public void ModifySchema(string json) =>
         ChangeSchema(() => LiveJSON.ModifySchema(json));
@@ -1021,11 +1169,43 @@ public class MSUOClient : IDisposable
     public void ModifySchema(string id, string json) =>
         ChangeSchema(() => LiveJSON.ModifySchema(id, json));
 
-    public void AddSchema(string parentId, string json) =>
-        ChangeSchema(() => LiveJSON.AddSchema(parentId, json));
+    // Existing ABI msuo_add accepts the paired component as well as an old
+    // plain DUP. The two stores are updated together before notifications.
+    public void AddSchema(string parentId, string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        if (root.ValueKind == JsonValueKind.Object &&
+            !root.TryGetProperty("id", out _) &&
+            (root.TryGetProperty("dup", out _) || root.TryGetProperty("metadata", out _)))
+        {
+            AddComponent(parentId, Component.FromJson(root));
+            return;
+        }
+        ChangeSchema(() => LiveJSON.AddSchema(parentId, Data.FromJson(root)));
+    }
+
+    public void AddComponent(string parentId, Component component)
+    {
+        ArgumentNullException.ThrowIfNull(component);
+        ChangeSchema(() => LiveJSON.AddSchema(parentId, component.Dup, () =>
+        {
+            MetadataPool.Register(component.Id, component.MetadataJson);
+            _componentBindings.Add(component.Id);
+        }));
+    }
+
+    private void PruneComponentBindings()
+    {
+        foreach (string id in _componentBindings.Where(id => LiveJSON.Find(id) is null).ToArray())
+        {
+            MetadataPool.Remove(id);
+            _componentBindings.Remove(id);
+        }
+    }
 
     public void RemoveSchema(string id) =>
-        ChangeSchema(() => LiveJSON.RemoveSchema(id));
+        ChangeSchema(() => LiveJSON.RemoveSchema(id, PruneComponentBindings));
 
     public void SetMetadataDictionary(string json)
     {

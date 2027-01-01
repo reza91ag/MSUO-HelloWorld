@@ -117,28 +117,12 @@ function Get-MicrosoftInstaller {
         }
     }
 
-    $signature = Get-AuthenticodeSignature -LiteralPath $Destination
-    if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate) {
-        throw "Authenticode validation failed: $Destination ($($signature.Status))."
+    $signature = Get-AuthenticodeSignature -FilePath $Destination
+    if ($signature.Status -ne 'Valid' -or
+        -not $signature.SignerCertificate -or
+        $signature.SignerCertificate.Subject -notmatch '(^|,\s*)CN=Microsoft Corporation(,|$)') {
+        throw "Microsoft Authenticode signature validation failed: $Destination ($($signature.Status))."
     }
-
-    # The pinned SDK is already authenticated by its exact SHA-512 digest.
-    # Require a valid Authenticode signature as well, but do not assume one
-    # particular certificate subject or signing certificate rotation.
-    # For unpinned downloads, additionally verify the Microsoft publisher
-    # by its authenticated CN or organization field (not a substring).
-    if (-not $ExpectedSha512) {
-        $subjectFields = $signature.SignerCertificate.SubjectName.Decode(
-            [System.Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]::UseNewLines
-        ) -split '\r?\n'
-        $publisher = $subjectFields | Where-Object {
-            $_ -match '^\s*(CN|O)\s*=\s*"?Microsoft Corporation"?\s*$'
-        }
-        if (-not $publisher) {
-            throw "Unexpected installer publisher: $($signature.SignerCertificate.Subject)"
-        }
-    }
-    Write-Host "[OK] Verified installer: $($signature.SignerCertificate.Subject)"
 }
 
 function Invoke-VerifiedInstaller {
